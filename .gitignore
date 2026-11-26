@@ -1,0 +1,5 @@
+bin/
+obj/
+artifacts/
+appsettings.Development.json
+appsettings.Production.json
