@@ -1,7 +1,11 @@
+using Asistencia.Domain;
+using Asistencia.Application.Contracts.Lector;
 using System.Reflection;
 using System.Security.Cryptography;
 
-public sealed class RegistroHuellaService : IDisposable
+namespace Asistencia.Infrastructure.Services.Biometria;
+
+public sealed class RegistroHuellaService : ILectorBiometrico, IDisposable
 {
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly List<byte[]> muestras = new();
@@ -13,7 +17,8 @@ public sealed class RegistroHuellaService : IDisposable
 
     public RegistroHuellaService()
     {
-        limpieza = new Timer(_ => {
+        limpieza = new Timer(_ =>
+        {
             if (!gate.Wait(0)) return;
             try { if (usuario is not null && DateTime.UtcNow >= expira) Limpiar(); }
             finally { gate.Release(); }
@@ -56,10 +61,10 @@ public sealed class RegistroHuellaService : IDisposable
             if (usuario is not null && DateTime.UtcNow >= expira) Limpiar();
             if (usuario is not null) throw new HuellaException("Hay un registro de huella en curso. Inténtelo nuevamente en unos minutos.");
             if (plantillas.Count == 0) throw new HuellaException("No hay huellas de empleados activos registradas.");
-            var captura=await CapturarLectorAsync(requiereRetiro,false,cancelacion);
-            var muestra=captura.Muestra;
-            requiereRetiro=true;
-            try { return Identificar(muestra,plantillas); }
+            var captura = await CapturarLectorAsync(requiereRetiro, false, cancelacion);
+            var muestra = captura.Muestra;
+            requiereRetiro = true;
+            try { return Identificar(muestra, plantillas); }
             finally { CryptographicOperations.ZeroMemory(muestra); }
         }
         finally { gate.Release(); }
@@ -130,12 +135,14 @@ public sealed class RegistroHuellaService : IDisposable
     {
         var sdk = CargarSdk();
         if ((int)Invocar(sdk, "Init")! != 0) throw new HuellaException("No se pudo iniciar el SDK para verificar la lectura.");
-        try {
+        try
+        {
             var db = (IntPtr)Invocar(sdk, "DBInit")!;
             if (db == IntPtr.Zero) throw new HuellaException("No se pudo verificar la lectura.");
             try { return (int)Invocar(sdk, "DBMatch", db, primera, siguiente)!; }
             finally { Invocar(sdk, "DBFree", db); }
-        } finally { Invocar(sdk, "Terminate"); }
+        }
+        finally { Invocar(sdk, "Terminate"); }
     }
     private static byte[] Combinar(byte[] a, byte[] b, byte[] c)
     {
@@ -147,7 +154,7 @@ public sealed class RegistroHuellaService : IDisposable
         try
         {
             object?[] args = { db, a, b, c, output, output.Length };
-            var rc=(int)Invocar(sdk, "DBMerge", args)!; var length=(int)args[5]!;
+            var rc = (int)Invocar(sdk, "DBMerge", args)!; var length = (int)args[5]!;
             if (rc != 0 || length <= 0 || length > output.Length) throw new HuellaException("No se pudo combinar las lecturas. Reinicie el registro.");
             return output[..length];
         }
@@ -155,28 +162,28 @@ public sealed class RegistroHuellaService : IDisposable
     }
     private static int Identificar(byte[] muestra, IReadOnlyList<PlantillaPersonal> plantillas)
     {
-        var sdk=CargarSdk();
-        if ((int)Invocar(sdk,"Init")! != 0) throw new HuellaException("No se pudo iniciar el SDK para identificar la huella.");
+        var sdk = CargarSdk();
+        if ((int)Invocar(sdk, "Init")! != 0) throw new HuellaException("No se pudo iniciar el SDK para identificar la huella.");
         try
         {
-            var db=(IntPtr)Invocar(sdk,"DBInit")!;
-            if(db==IntPtr.Zero) throw new HuellaException("No se pudo iniciar el comparador de huellas.");
+            var db = (IntPtr)Invocar(sdk, "DBInit")!;
+            if (db == IntPtr.Zero) throw new HuellaException("No se pudo iniciar el comparador de huellas.");
             try
             {
-                var encontrada=0;
-                foreach(var plantilla in plantillas)
+                var encontrada = 0;
+                foreach (var plantilla in plantillas)
                 {
-                    var score=(int)Invocar(sdk,"DBMatch",db,plantilla.Contenido,muestra)!;
-                    if(score<=0) continue;
-                    if(encontrada!=0) throw new HuellaException("La huella coincide con más de un registro. Contacte al administrador.");
-                    encontrada=plantilla.PersonalId;
+                    var score = (int)Invocar(sdk, "DBMatch", db, plantilla.Contenido, muestra)!;
+                    if (score <= 0) continue;
+                    if (encontrada != 0) throw new HuellaException("La huella coincide con más de un registro. Contacte al administrador.");
+                    encontrada = plantilla.PersonalId;
                 }
-                if(encontrada==0) throw new HuellaException("Huella no reconocida. Inténtelo nuevamente o contacte al administrador.");
+                if (encontrada == 0) throw new HuellaException("Huella no reconocida. Inténtelo nuevamente o contacte al administrador.");
                 return encontrada;
             }
-            finally { Invocar(sdk,"DBFree",db); }
+            finally { Invocar(sdk, "DBFree", db); }
         }
-        finally { Invocar(sdk,"Terminate"); }
+        finally { Invocar(sdk, "Terminate"); }
     }
     private void Limpiar()
     {
@@ -185,7 +192,3 @@ public sealed class RegistroHuellaService : IDisposable
     }
     public void Dispose() { limpieza.Dispose(); gate.Wait(); try { Limpiar(); } finally { gate.Release(); } }
 }
-public sealed record ResultadoHuella(int Lecturas, byte[]? Plantilla, ImagenHuella Imagen);
-public sealed record ImagenHuella(int Ancho, int Alto, string Pixeles);
-public sealed record PlantillaPersonal(int PersonalId, byte[] Contenido);
-public sealed class HuellaException : Exception { public HuellaException(string mensaje) : base(mensaje) { } }

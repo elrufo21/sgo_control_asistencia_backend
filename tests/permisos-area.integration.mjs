@@ -32,6 +32,46 @@ const moveSelf=await call(admin,'empleados/2','PUT',{...personal,areaId:1});expe
 const deactivateSelf=await call(admin,'empleados/2','PUT',{...personal,estado:'INACTIVO'});expect(deactivateSelf,deactivateSelf.status===400,'Permitió desactivar personal propio');
 const trasRechazo=await call(admin,'empleados');expect(trasRechazo,trasRechazo.data.find(p=>p.id===2)?.actualizacion===segundaLista.data.find(p=>p.id===2)?.actualizacion,'Una edición rechazada alteró la fecha');
 const moveAccount=await call(admin,'empleados/3','PUT',{...personal,areaId:1,nombres:'EMPLEADO',apellidos:'LIMITADO',dni:'10000003'});expect(moveAccount,moveAccount.status===403,'Permitió mover personal con cuenta');
+
+let feriado=await call(manager,'feriados','POST',{fecha:'2026-11-27',nombre:'FERIADO PRUEBA'});
+expect(feriado,feriado.status===200,'Falló el controlador de feriados');
+feriado=await call(manager,'feriados');
+expect(feriado,feriado.status===200&&feriado.data.some(f=>f.fecha==='2026-11-27'&&f.nombre==='FERIADO PRUEBA'),'Cambió el contrato de feriados');
+const turno=await call(manager,'turnos','POST',{nombre:'Turno prueba',entrada:'08:00',salida:'16:00',estado:'ACTIVO',marcaciones:2,toleranciaAntes:15,toleranciaDespues:15,minutosEntre:5});
+expect(turno,turno.status===200,'No creó el turno de prueba');
+const turnos=await call(manager,'turnos');
+const turnoId=turnos.data.find(t=>t.nombre==='Turno prueba').id;
+const dias=Array.from({length:7},(_,i)=>({diaSemana:i+1,turnoId:i<5?turnoId:null}));
+let horario=await call(manager,'empleados/2/horario','PUT',{dias});
+expect(horario,horario.status===200,'No guardó los siete días del horario');
+horario=await call(manager,'empleados/2/horario','PUT',{dias:dias.map(d=>d.diaSemana===7?{...d,turnoId:999999}:d)});
+expect(horario,horario.status===400,'Aceptó un turno inexistente');
+horario=await call(manager,'empleados/2/horario');
+expect(horario,horario.status===200&&JSON.stringify(horario.data.dias)===JSON.stringify(dias),'Cambió el horario tras rechazar un turno');
+const fichaTipada=await call(admin,'empleados/2','PUT',{...personal,direccion:'Sala A | Puerta 2'});
+expect(fichaTipada,fichaTipada.status===200,'El campo de texto sigue limitado por el formato delimitado');
+const resultadoFicha=await call(manager,'empleados');
+expect(resultadoFicha,resultadoFicha.data.find(p=>p.id===2)?.direccion==='Sala A | Puerta 2','No conservó la dirección al guardar');
+const reporte=await call(manager,'reporte?desde=2026-11-01&hasta=2026-11-30');
+expect(reporte,reporte.status===200&&Array.isArray(reporte.data),'Cambió el contrato del reporte');
+const asignacion=await call(manager,'permisos/asignaciones/2','PUT',{mes:'2026-11',minutos:90});
+expect(asignacion,asignacion.status===200,'No guardó la asignación de horas');
+const resumen=await call(manager,'permisos?mes=2026-11');
+expect(resumen,resumen.status===200&&resumen.data.resumen.some(p=>p.id===2&&p.limite===90),'No se reflejó la asignación');
+if(process.env.ASISTENCIA_TEST_ATENCIONES==='1'){
+  let atencion=await call(manager,'atenciones/prueba','POST',{accion:'INICIAR',codigo:'1',pacienteDocumento:'PRUEBA',pacienteNombre:'Paciente sintético'});
+  expect(atencion,atencion.status===200,'No inició la atención de prueba');
+  atencion=await call(manager,'atenciones/prueba','POST',{accion:'FINALIZAR',codigo:'1',detalle:'Detalle de prueba'});
+  expect(atencion,atencion.status===200,'No finalizó la atención de prueba');
+  const lista=await call(manager,'atenciones');
+  const registro=lista.data.find(a=>a.pacienteDocumento==='PRUEBA');
+  expect(lista,lista.status===200&&registro?.fin,'No devolvió la atención finalizada');
+  const corregida=await call(manager,`atenciones/${registro.id}/corregir`,'PUT',{inicio:registro.inicio,fin:registro.inicio,motivo:'Prueba de auditoría'});
+  expect(corregida,corregida.status===200,'No corrigió la atención');
+  const historial=await call(manager,`atenciones/${registro.id}/historial`);
+  expect(historial,historial.status===200&&historial.data[0]?.motivo==='Prueba de auditoría','No guardó la auditoría de la atención');
+}
+
 let matrizManager=await call(manager,'seguridad/areas/1/permisos');const lockout=matrizManager.data.map(p=>p.codigo==='seguridad'?{...p,permitido:false,editar:false}:p);let lock=await call(manager,'seguridad/areas/1/permisos','PUT',{permisos:lockout});expect(lock,lock.status===400,'Permitió eliminar último administrador de permisos');
 const revoked=next.map(p=>p.codigo==='empleados'?{...p,permitido:false,crear:false,editar:false,eliminar:false}:p);saved=await call(manager,'seguridad/areas/2/permisos','PUT',{permisos:revoked});expect(saved,saved.status===200,'Revocación falló');denied=await call(admin,'empleados');expect(denied,denied.status===403,'Revocación no aplicada a sesión existente');
 const userList=await call(manager,'seguridad/usuarios');expect(userList,userList.status===200,'Listado de permisos por usuario');
@@ -53,5 +93,6 @@ result=await call(empleado,`usuarios/${userId('TEST_MANAGER')}`,'DELETE');expect
 const gestor=await call(manager,`seguridad/usuarios/${userId('TEST_MANAGER_EMP')}/permisos`);
 result=await call(manager,`seguridad/usuarios/${userId('TEST_MANAGER_EMP')}/permisos`,'PUT',{permisos:gestor.data.map(p=>p.codigo==='seguridad'?{...p,permitido:true,editar:true}:p)});expect(result,result.status===200,'No restauró el gestor de prueba');
 result=await call(manager,`usuarios/${userId('TEST_MANAGER_EMP')}`,'DELETE');expect(result,result.status===200,'No permitió eliminar otro gestor');
-result=await call(manager,`usuarios/${userId('TEST_MANAGER')}`,'DELETE');expect(result,result.status===200,'No permitió eliminar la cuenta propia');
+result=await call(manager,`usuarios/${userId('TEST_MANAGER')}`,'DELETE');expect(result,result.status===400,'Permitió eliminar al último gestor');
+result=await call(manager,'session');expect(result,result.status===200&&result.data?.permisos?.includes('seguridad:editar'),'La baja rechazada alteró la cuenta');
 console.log('Permisos por área y usuario: herencia, excepciones, aislamiento y protección del último gestor verificados.');
